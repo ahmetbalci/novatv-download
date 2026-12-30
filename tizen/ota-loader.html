@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, initial-scale=1.0" />
+    <title>NovaTV — Cinema 4K</title>
+    <!-- Samsung Tizen WebAPIs MUST load in the local widget shell first -->
+    <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
+    <style>
+      html, body, #root {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: #040407;
+        color: #f7f8fa;
+        font-family: 'Segoe UI', sans-serif;
+        overflow: hidden;
+      }
+      .ota-splash {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: radial-gradient(circle at 50% 42%, rgba(229, 9, 20, 0.22), #040407 58%);
+      }
+      @keyframes splashRise {
+        from { opacity: 0; transform: scale(0.9); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      .ota-logo-img {
+        width: 184px;
+        height: 184px;
+        border-radius: 36px;
+        object-fit: cover;
+        box-shadow: 0 22px 64px rgba(229, 9, 20, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.14);
+        animation: splashRise 420ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .ota-wordmark {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        animation: splashRise 520ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .ota-brand {
+        font-size: 32px;
+        font-weight: 900;
+        letter-spacing: 5px;
+        color: #ffffff;
+      }
+      .ota-sub {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 4px;
+        color: #ff2a3c;
+        text-transform: uppercase;
+      }
+      .ota-status {
+        font-size: 15px;
+        color: #8f96ab;
+        font-weight: 600;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="ota-splash">
+        <img src="./icon.png" alt="NovaTV" class="ota-logo-img" />
+        <div class="ota-wordmark">
+          <div class="ota-sub">CINEMA 4K OLED</div>
+        </div>
+        <div id="ota-status" class="ota-status">Başlatılıyor...</div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var OTA_BASE = 'https://ahmetbalci.github.io/novatv-download';
+        var LOCAL_MANIFEST = __LOCAL_MANIFEST_JSON__;
+        window.__NOVATV_LOCAL_M3U__ = __LOCAL_M3U_JSON__;
+        window.__NOVATV_MOUNTED__ = false;
+
+        var statusEl = document.getElementById('ota-status');
+        function setStatus(msg) {
+          if (statusEl) statusEl.textContent = msg;
+        }
+
+        var bootedFallback = false;
+        function removeTag(id) {
+          var el = document.getElementById(id);
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+
+        function bootLocalFallback() {
+          if (bootedFallback || window.__NOVATV_MOUNTED__) return;
+          bootedFallback = true;
+          removeTag('novatv-remote-css');
+          removeTag('novatv-remote-js');
+          setStatus('Yerel yedek sürüm açılıyor...');
+
+          window.__NOVATV_OTA__ = {
+            source: 'local-bundle',
+            version: LOCAL_MANIFEST.version || '1.0.0',
+            commit: LOCAL_MANIFEST.commit || 'local',
+            builtAt: LOCAL_MANIFEST.builtAt || '',
+            remoteBaseUrl: OTA_BASE
+          };
+
+          if (LOCAL_MANIFEST.css) {
+            var css = document.createElement('link');
+            css.rel = 'stylesheet';
+            css.href = './' + LOCAL_MANIFEST.css;
+            document.head.appendChild(css);
+          }
+
+          var script = document.createElement('script');
+          script.src = './' + LOCAL_MANIFEST.js;
+          document.body.appendChild(script);
+        }
+
+        function bootRemote(manifest) {
+          setStatus('Güncel sürüm yükleniyor (' + manifest.commit + ')...');
+          window.__NOVATV_OTA__ = {
+            source: 'github-ota',
+            version: manifest.version || '1.0.0',
+            commit: manifest.commit || 'latest',
+            builtAt: manifest.builtAt || '',
+            remoteBaseUrl: OTA_BASE
+          };
+
+          if (manifest.css) {
+            var css = document.createElement('link');
+            css.id = 'novatv-remote-css';
+            css.rel = 'stylesheet';
+            css.href = OTA_BASE + '/' + manifest.css;
+            document.head.appendChild(css);
+          }
+
+          var script = document.createElement('script');
+          script.id = 'novatv-remote-js';
+          script.src = OTA_BASE + '/' + manifest.js;
+          script.onerror = function () {
+            bootLocalFallback();
+          };
+          document.body.appendChild(script);
+
+          // 6-second safety watchdog: if remote bundle fails to mount React, boot local copy!
+          setTimeout(function () {
+            if (!window.__NOVATV_MOUNTED__) {
+              bootLocalFallback();
+            }
+          }, 6000);
+        }
+
+        // Fetch GitHub Pages OTA manifest with a fast 3.5s timeout
+        setStatus('Güncel sürüm kontrol ediliyor...');
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var fetchTimer = setTimeout(function () {
+          if (controller) controller.abort();
+        }, 3500);
+
+        fetch(OTA_BASE + '/ota-manifest.json?t=' + Date.now(), {
+          cache: 'no-store',
+          signal: controller ? controller.signal : undefined
+        })
+          .then(function (res) {
+            clearTimeout(fetchTimer);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (manifest) {
+            var localTs = LOCAL_MANIFEST && LOCAL_MANIFEST.builtAt ? Date.parse(LOCAL_MANIFEST.builtAt) : 0;
+            var remoteTs = manifest && manifest.builtAt ? Date.parse(manifest.builtAt) : 0;
+            if (manifest && manifest.js && (!localTs || !remoteTs || remoteTs > localTs)) {
+              bootRemote(manifest);
+            } else {
+              bootLocalFallback();
+            }
+          })
+          .catch(function () {
+            clearTimeout(fetchTimer);
+            bootLocalFallback();
+          });
+      })();
+    </script>
+  </body>
+</html>
